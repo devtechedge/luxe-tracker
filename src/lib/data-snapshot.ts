@@ -13,13 +13,21 @@
 // PRODUCT_PER_BRAND below. The same code path handles any size.
 //
 // Dataset size at default config:
-//   5 brands × 25 products = 125 products
-//   5 regions × 125 products = 625 regional prices
-//   90 days × 125 products × 5 regions = 56,250 price history rows
-//   ~125 launches
-//   ~30 runway shows
-//   ~40 trend forecasts
+//   5 brands × 5 products = 25 products
+//   5 regions × 25 products = 125 regional prices
+//   91 daily points (90 days back + today) × 25 products × 5 regions = 11,375 price history rows
+//   5 launches per product × 25 products = 125 launches
+//   30 runway shows
+//   20 trend forecasts
+//
+// Date anchor: all relative dates and day counts are measured from a fixed
+// UTC reference instant (SNAPSHOT_REFERENCE_UTC), never Date.now() or local
+// timezones. Server render and browser hydration therefore agree on every
+// date and day count, and the snapshot is identical on every reload.
 // ============================================================
+
+/** Fixed UTC reference instant used for all relative dates in the snapshot. */
+export const SNAPSHOT_REFERENCE_UTC = Date.UTC(2026, 11, 15, 0, 0, 0)
 
 import type {
   Brand,
@@ -143,7 +151,7 @@ function generateCurrencyData() {
     const series: { date: string; rate: number }[] = []
     const startRate = p.rate * (1 - p.vol * randFloat(-0.5, 0.5))
     let rate = startRate
-    const today = new Date()
+    const today = new Date(SNAPSHOT_REFERENCE_UTC)
     for (let i = 90; i >= 0; i--) {
       const date = new Date(today.getTime() - i * 86400000)
       rate = rate * (1 + (rand() - 0.5) * p.vol * 0.5)
@@ -219,11 +227,12 @@ function generateProducts() {
       }
     })
 
-    // 90-day price history per region
+    // 91-day price history per region; changePct compares within the same region only.
     const priceHistory: any[] = []
-    const today = new Date()
+    const today = new Date(SNAPSHOT_REFERENCE_UTC)
     for (const rp of regionalPrices) {
       let price = rp.price
+      let prevPriceInRegion: number | null = null
       for (let d = 90; d >= 0; d--) {
         const date = new Date(today.getTime() - d * 86400000)
         // Random walk with small daily moves + occasional anomalies
@@ -232,8 +241,11 @@ function generateProducts() {
           ? (rand() - 0.5) * 0.08
           : (rand() - 0.5) * 0.012
         price = price * (1 + change)
-        const prev = priceHistory[priceHistory.length - 1]
-        const changePct = prev ? ((price - prev.price) / prev.price) * 100 : 0
+        const changePct =
+          prevPriceInRegion !== null
+            ? ((price - prevPriceInRegion) / prevPriceInRegion) * 100
+            : 0
+        prevPriceInRegion = price
         priceHistory.push({
           id: `ph_${i}_${rp.region}_${d}`,
           productId: `prod_${i}`,
@@ -263,7 +275,7 @@ function generateProducts() {
       category: Math.round(categoryWeight * 0.3),
       season: Math.round(seasonWeight * 0.15),
       exclusivity: Math.round(editionWeight * 0.2),
-      decay: 100 - Math.min(100, Math.round((Date.now() / 86400000) % 90)),
+      decay: 100 - Math.min(100, Math.round((SNAPSHOT_REFERENCE_UTC / 86400000) % 90)),
     }
 
     return {
@@ -290,7 +302,7 @@ function generateProducts() {
 // ------------------------------------------------------------
 function generateLaunches(products: any[]) {
   const launches: any[] = []
-  const today = new Date()
+  const today = new Date(SNAPSHOT_REFERENCE_UTC)
   for (const p of products) {
     for (let i = 0; i < 5; i++) {
       const region = pick(REGION_DEFS).region
@@ -337,7 +349,7 @@ const THEMES = ['Resort 2026', 'FW25', 'SS25', 'Cruise 2026', 'Pre-Fall 2025']
 
 function generateRunwayShows() {
   const shows: RunwayShow[] = []
-  const today = new Date()
+  const today = new Date(SNAPSHOT_REFERENCE_UTC)
   for (let b = 0; b < BRAND_DEFS.length; b++) {
     for (let i = 0; i < 6; i++) {
       const daysAgo = randInt(60, 540)
@@ -471,7 +483,7 @@ function generateDropQueue(products: any[]) {
   for (let i = 0; i < 10; i++) {
     const product = pick(products)
     const region = pick(REGION_DEFS).region
-    const opensAt = new Date(Date.now() + randInt(-7, 30) * 86400000)
+    const opensAt = new Date(SNAPSHOT_REFERENCE_UTC + randInt(-7, 30) * 86400000)
     drops.push({
       id: `drop_${i}`,
       productId: product.id,

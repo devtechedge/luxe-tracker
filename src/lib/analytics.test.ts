@@ -104,3 +104,53 @@ describe('catalogue accessors', () => {
     assert.equal(getSustainability().length, 5)
   })
 })
+
+describe('deterministic calendar and pure sort helpers', () => {
+  it('getUpcomingLaunches uses the fixed UTC reference and returns chronological order', async () => {
+    const { getUpcomingLaunches } = await import('./analytics.ts')
+    const { SNAPSHOT_REFERENCE_UTC } = await import('./data-snapshot.ts')
+    const list = getUpcomingLaunches(30)
+    assert.equal(list.length, 30)
+    for (let i = 0; i < list.length; i++) {
+      const t = new Date(list[i].launchDate).getTime()
+      assert.ok(t > SNAPSHOT_REFERENCE_UTC)
+      if (i > 0) assert.ok(t >= new Date(list[i - 1].launchDate).getTime())
+    }
+  })
+
+  it('buildUpcomingCalendarMonths places launches in their real UTC day cells', async () => {
+    const { buildUpcomingCalendarMonths } = await import('./analytics.ts')
+    const { getSnapshot } = await import('./data-snapshot.ts')
+    const months = buildUpcomingCalendarMonths(3)
+    assert.deepEqual(months.map((m) => m.key), ['2026-12', '2027-01', '2027-02'])
+
+    for (const m of months) {
+      assert.ok(m.leadingBlanks >= 0 && m.leadingBlanks <= 6)
+      assert.equal(m.cells.length, m.daysInMonth)
+      let placed = 0
+      for (const cell of m.cells) {
+        for (const l of cell.launches) {
+          assert.equal(new Date(l.launchDate).getUTCDate(), cell.day)
+          assert.equal(l.launchDate.slice(0, 7), m.key)
+          placed++
+        }
+      }
+      const expected = getSnapshot().launches.filter(
+        (l) => l.launchDate.slice(0, 7) === m.key
+      ).length
+      assert.equal(placed, expected, `no launches dropped or duplicated for ${m.key}`)
+    }
+  })
+
+  it('getTrends and getDropQueue sort copies without mutating the cached snapshot', async () => {
+    const { getTrends, getDropQueue } = await import('./analytics.ts')
+    const { getSnapshot } = await import('./data-snapshot.ts')
+    const snap = getSnapshot()
+    const trendFirst = snap.trends[0]
+    const dropFirst = snap.dropQueue[0]
+    getTrends()
+    getDropQueue()
+    assert.equal(snap.trends[0], trendFirst)
+    assert.equal(snap.dropQueue[0], dropFirst)
+  })
+})

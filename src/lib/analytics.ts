@@ -13,6 +13,7 @@ import {
   getSnapshot,
   round2,
   toEUR,
+  SNAPSHOT_REFERENCE_UTC,
 } from './data-snapshot'
 import type {
   Telemetry,
@@ -197,6 +198,71 @@ export function getLaunchesCalendar() {
   return calendar
 }
 
+/** Upcoming launches measured from the fixed snapshot reference instant. */
+export function getUpcomingLaunches(limit = 30) {
+  const snap = getSnapshot()
+  return snap.launches
+    .filter((l) => new Date(l.launchDate).getTime() > SNAPSHOT_REFERENCE_UTC)
+    .slice(0, limit)
+}
+
+export interface CalendarGridMonth {
+  key: string
+  label: string
+  daysInMonth: number
+  /** Blank leading cells for a Monday-first week header (0 = Monday). */
+  leadingBlanks: number
+  cells: { day: number; launches: any[] }[]
+}
+
+/**
+ * Build `monthCount` calendar months starting at the snapshot reference month,
+ * placing every launch into its real UTC day-of-month cell. UTC getters keep
+ * server and client layout identical regardless of viewer timezone.
+ */
+export function buildUpcomingCalendarMonths(monthCount = 3): CalendarGridMonth[] {
+  const ref = new Date(SNAPSHOT_REFERENCE_UTC)
+  const startYear = ref.getUTCFullYear()
+  const startMonth = ref.getUTCMonth()
+  const calendar = getLaunchesCalendar()
+  const months: CalendarGridMonth[] = []
+
+  for (let m = 0; m < monthCount; m++) {
+    const first = new Date(Date.UTC(startYear, startMonth + m, 1))
+    const year = first.getUTCFullYear()
+    const monthIndex = first.getUTCMonth()
+    const key = `${year}-${String(monthIndex + 1).padStart(2, '0')}`
+    const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
+    const leadingBlanks = (first.getUTCDay() + 6) % 7
+    const byDay = new Map<number, any[]>()
+
+    for (const l of calendar[key] ?? []) {
+      const day = new Date(l.launchDate).getUTCDate()
+      const bucket = byDay.get(day)
+      if (bucket) bucket.push(l)
+      else byDay.set(day, [l])
+    }
+
+    const cells = Array.from({ length: daysInMonth }, (_, i) => ({
+      day: i + 1,
+      launches: byDay.get(i + 1) ?? [],
+    }))
+
+    months.push({
+      key,
+      label: first.toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }),
+      daysInMonth,
+      leadingBlanks,
+      cells,
+    })
+  }
+  return months
+}
+
 // ============================================================
 // FEATURE 1: ARBITRAGE
 // ============================================================
@@ -261,7 +327,7 @@ export function getArbitrage(): ArbitrageResponse {
 
 export function getHype(): HypeResponse {
   const snap = getSnapshot()
-  const now = Date.now()
+  const now = SNAPSHOT_REFERENCE_UTC
   const enriched = snap.products.map((p) => {
     const launch = snap.launches.find((l) => l.productId === p.id && new Date(l.launchDate).getTime() > now)
     return {
@@ -389,9 +455,9 @@ export function getConflicts(): ConflictResponse {
   const weekly: Record<string, any[]> = {}
   for (const l of snap.launches) {
     const d = new Date(l.launchDate)
-    const day = d.getDay()
-    const diff = d.getDate() - day
-    const weekStart = new Date(d.setDate(diff))
+    const day = d.getUTCDay()
+    const diff = d.getUTCDate() - day
+    const weekStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), diff))
     const key = weekStart.toISOString().slice(0, 10)
     ;(weekly[key] = weekly[key] || []).push(l)
   }
@@ -570,7 +636,7 @@ export function getBrandPulse(): PulseResponse {
     const brandId = `brand_${i}`
     const products = snap.products.filter((p) => p.brandId === brandId)
     const upcoming = snap.launches.filter(
-      (l) => l.brandId === brandId && new Date(l.launchDate).getTime() > Date.now(),
+      (l) => l.brandId === brandId && new Date(l.launchDate).getTime() > SNAPSHOT_REFERENCE_UTC,
     ).length
     const avgHype =
       products.length > 0 ? Math.round(products.reduce((s, p) => s + p.hypeScore, 0) / products.length) : 0
@@ -687,7 +753,7 @@ export function getSustainability() {
 // ============================================================
 
 export function getTrends() {
-  return getSnapshot().trends.sort((a, b) => b.intensity - a.intensity)
+  return [...getSnapshot().trends].sort((a, b) => b.intensity - a.intensity)
 }
 
 // ============================================================
@@ -695,7 +761,7 @@ export function getTrends() {
 // ============================================================
 
 export function getDropQueue() {
-  return getSnapshot().dropQueue.sort(
+  return [...getSnapshot().dropQueue].sort(
     (a, b) => new Date(a.opensAt).getTime() - new Date(b.opensAt).getTime(),
   )
 }
