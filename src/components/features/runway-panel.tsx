@@ -83,6 +83,7 @@ export function RunwayPanel() {
                   month: 'short',
                   day: 'numeric',
                   year: 'numeric',
+                  timeZone: 'UTC',
                 })}
               </div>
               <div className="font-mono text-[12px] tabular-nums text-[var(--color-ink-subtle)] md:text-right">

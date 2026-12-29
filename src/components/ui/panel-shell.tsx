@@ -226,7 +226,7 @@ export function ChartTooltip({
               />
             )}
             <span className="font-mono text-[12px] tabular-nums text-[var(--color-ink)]">
-              {formatter ? formatter(p.value, p.name) : p.value.toLocaleString()}
+              {formatter ? formatter(p.value, p.name) : p.value.toLocaleString('en-US')}
             </span>
           </div>
         ))}

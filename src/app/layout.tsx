@@ -3,7 +3,7 @@ import './globals.css'
 
 const PAGE_TITLE = 'Luxe Tracker - Global Launch & Price Disparity';
 const PAGE_DESCRIPTION =
-  'High-fashion global launch and price disparity tracker. 5 brands · 25 products · 11k+ price history rows · 17 intelligence panels.';
+  'High-fashion global launch and price disparity tracker. 5 brands, 25 products, 11k+ price history rows, 19 intelligence panels.';
 const SITE_URL = 'https://luxe-disparity-tracker.vercel.app';
 
 export const metadata: Metadata = {

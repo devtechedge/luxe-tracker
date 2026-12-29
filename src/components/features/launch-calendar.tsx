@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react'
 import { PanelShell, DataRow } from '@/components/ui/panel-shell'
-import { getLaunchesCalendar, getLaunches } from '@/lib/analytics'
+import { buildUpcomingCalendarMonths, getUpcomingLaunches } from '@/lib/analytics'
+import { SNAPSHOT_REFERENCE_UTC } from '@/lib/data-snapshot'
 import { fmtNum } from '@/lib/utils'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -21,15 +22,8 @@ const STATUS_DOT: Record<string, string> = {
 
 export function LaunchCalendar() {
   const [view, setView] = useState<'list' | 'grid'>('list')
-  const calendar = useMemo(() => getLaunchesCalendar(), [])
-  const sortedMonths = Object.keys(calendar).sort()
-  const upcoming = useMemo(
-    () =>
-      getLaunches()
-        .filter((l) => new Date(l.launchDate).getTime() > Date.now())
-        .slice(0, 30),
-    [],
-  )
+  const months = useMemo(() => buildUpcomingCalendarMonths(3), [])
+  const upcoming = useMemo(() => getUpcomingLaunches(30), [])
 
   return (
     <PanelShell
@@ -72,7 +66,7 @@ export function LaunchCalendar() {
           </div>
           {upcoming.map((l) => {
             const date = new Date(l.launchDate)
-            const daysOut = Math.ceil((date.getTime() - Date.now()) / 86400000)
+            const daysOut = Math.ceil((date.getTime() - SNAPSHOT_REFERENCE_UTC) / 86400000)
             return (
               <div
                 key={l.id}
@@ -80,10 +74,10 @@ export function LaunchCalendar() {
               >
                 <div>
                   <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--color-ink-subtle)]">
-                    {date.toLocaleDateString('en-US', { month: 'short' })}
+                    {date.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })}
                   </div>
                   <div className="font-display text-[18px] tabular-nums leading-none text-[var(--color-ink)]">
-                    {date.getDate()}
+                    {date.getUTCDate()}
                   </div>
                 </div>
                 <div className="min-w-0">
@@ -113,19 +107,16 @@ export function LaunchCalendar() {
         </div>
       ) : (
         <div className="rule pt-3 space-y-6">
-          {sortedMonths.slice(0, 3).map((month) => {
-            const launches = calendar[month]
+          {months.map((month) => {
+            const monthCount = month.cells.reduce((sum, c) => sum + c.launches.length, 0)
             return (
-              <div key={month}>
+              <div key={month.key}>
                 <div className="mb-3 flex items-baseline justify-between">
                   <h4 className="font-display text-[16px] font-medium tracking-tight text-[var(--color-ink)]">
-                    {new Date(month + '-01').toLocaleDateString('en-US', {
-                      month: 'long',
-                      year: 'numeric',
-                    })}
+                    {month.label}
                   </h4>
                   <span className="font-mono text-[11px] tabular-nums text-[var(--color-ink-subtle)]">
-                    {launches.length} launches
+                    {monthCount} launches
                   </span>
                 </div>
                 <div className="grid grid-cols-7 gap-px border-l border-t border-[var(--color-border)]">
@@ -137,35 +128,49 @@ export function LaunchCalendar() {
                       {d}
                     </div>
                   ))}
-                  {Array.from({
-                    length: (new Date(month + '-01').getDay() + 6) % 7,
-                  }).map((_, i) => (
+                  {Array.from({ length: month.leadingBlanks }).map((_, i) => (
                     <div
-                      key={`pad-${i}`}
-                      className="min-h-[60px] border-b border-r border-[var(--color-border)]"
+                      key={`pad-${month.key}-${i}`}
+                      className="min-h-[60px] border-b border-r border-[var(--color-border)] bg-[var(--color-bg)]/40"
                     />
                   ))}
-                  {launches.map((l) => {
-                    const day = new Date(l.launchDate).getDate()
-                    return (
-                      <div
-                        key={l.id}
-                        className="min-h-[60px] border-b border-r border-[var(--color-border)] p-1.5"
-                        title={`${l.product.name} · ${l.brand.name}`}
-                      >
-                        <div className="font-mono text-[10px] tabular-nums text-[var(--color-ink-subtle)]">
-                          {day}
-                        </div>
-                        <div className="mt-1 truncate text-[10px] text-[var(--color-ink)]">
-                          {l.product.name}
-                        </div>
-                        <div
-                          className="mt-1 h-px"
-                          style={{ background: STATUS_DOT[l.status] }}
-                        />
+                  {month.cells.map(({ day, launches }) => (
+                    <div
+                      key={`${month.key}-${day}`}
+                      data-testid={`calendar-cell-${month.key}-${String(day).padStart(2, '0')}`}
+                      className="min-h-[72px] border-b border-r border-[var(--color-border)] p-1.5"
+                    >
+                      <div className="font-mono text-[10px] tabular-nums text-[var(--color-ink-subtle)]">
+                        {day}
                       </div>
-                    )
-                  })}
+                      <div className="mt-1 space-y-0.5">
+                        {launches.slice(0, 2).map((l) => (
+                          <div
+                            key={l.id}
+                            className="truncate text-[10px] text-[var(--color-ink)]"
+                            title={`${l.product.name} · ${l.brand.name}`}
+                          >
+                            <span
+                              className="mr-1 inline-block size-1 rounded-full align-middle"
+                              style={{ background: STATUS_DOT[l.status] }}
+                            />
+                            {l.product.name}
+                          </div>
+                        ))}
+                        {launches.length > 2 && (
+                          <div
+                            className="text-[9px] text-[var(--color-ink-subtle)]"
+                            title={launches
+                              .slice(2)
+                              .map((l) => `${l.product.name} (${l.brand.name})`)
+                              .join(', ')}
+                          >
+                            +{launches.length - 2} more
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )

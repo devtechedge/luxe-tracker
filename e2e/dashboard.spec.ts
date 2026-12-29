@@ -34,4 +34,39 @@ test.describe('Luxe Tracker dashboard', () => {
     expect(after).toMatch(/^(dark|light)$/)
     expect(after).not.toBe(before)
   })
+
+  test('Launch Calendar grid places launches in real day cells and hydrates cleanly', async ({ page }) => {
+    const hydrationErrors: string[] = []
+    page.on('console', (msg) => {
+      const text = msg.text()
+      if (/Hydration failed|Text content did not match|Minified React error #418/i.test(text)) {
+        hydrationErrors.push(text)
+      }
+    })
+    page.on('pageerror', (err) => hydrationErrors.push(err.message))
+
+    const response = await page.goto('/')
+    const csp = response?.headers()['content-security-policy'] ?? ''
+    const scriptSrc = csp.split('; ').find((p) => p.startsWith('script-src ')) ?? ''
+    expect(scriptSrc).toBe("script-src 'self' 'unsafe-inline' 'unsafe-eval'")
+    expect(csp.split('; ')).toEqual(
+      expect.arrayContaining([
+        "default-src 'self'",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+      ])
+    )
+
+    await page.getByRole('button', { name: 'Launch Calendar' }).first().click()
+    await expect(page.getByRole('heading', { name: 'Launch Calendar', level: 2 })).toBeVisible()
+    await page.getByRole('button', { name: 'Grid', exact: true }).click()
+
+    await expect(page.getByRole('heading', { name: 'December 2026' })).toBeVisible()
+    await expect(page.getByTestId('calendar-cell-2026-12-01')).toBeVisible()
+    await expect(page.getByTestId('calendar-cell-2026-12-31')).toBeVisible()
+
+    await page.waitForTimeout(1000)
+    expect(hydrationErrors).toEqual([])
+  })
 })

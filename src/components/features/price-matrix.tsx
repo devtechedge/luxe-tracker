@@ -117,7 +117,7 @@ export function PriceMatrix() {
                               <div className="font-mono text-[var(--color-ink)]">
                                 {rp.currency === 'EUR'
                                   ? fmtEUR(rp.price, 0)
-                                  : `${rp.currency} ${Math.round(rp.price).toLocaleString()}`}
+                                  : `${rp.currency} ${Math.round(rp.price).toLocaleString('en-US')}`}
                               </div>
                               {r !== 'EU' && (
                                 <div
