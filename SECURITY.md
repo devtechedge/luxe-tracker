@@ -1,7 +1,8 @@
 # Security Assessment - Luxe Tracker
 
 **Date:** 2026-09-06  
-**Scope:** Auth, XSS, injection, localStorage hardening, dependency risk, secrets hygiene, build config  
+**Revised:** 2026-12-30 (CSP, immutable static caching, Bun-only lockfile and Dependabot, deterministic UTC snapshot, strict TS)
+**Scope:** Auth, XSS, injection, localStorage hardening, CSP and HTTP headers, dependency risk, secrets hygiene, build config  
 **Context:** Public deploy is a **pure client-side demo** ([luxe-disparity-tracker.vercel.app](https://luxe-disparity-tracker.vercel.app/)). No API routes, no database, no environment variables.
 
 ---
@@ -15,9 +16,10 @@
 | XSS | **Low** | One first-party `dangerouslySetInnerHTML` (theme bootstrap). React text escaping elsewhere |
 | Injection (SQL) | **N/A** | No database. Prisma/Supabase were removed |
 | localStorage | **Low (hardened)** | Watchlist / alerts / spend parsed through allow-lists |
-| Dependency CVEs | **Low** | Lean graph - Next, React, Recharts, Lucide, Tailwind utilities only |
+| CSP & headers | **Hardened** | Content-Security-Policy, HSTS, COOP, `X-Frame-Options: DENY`, `nosniff`, immutable `/_next/static` caching |
+| Dependency CVEs | **0 (full + prod)** | `bun audit` and `bun audit --production` both report 0 vulnerabilities (2026-12-30) |
 | Secrets in repo | **None** | Zero env vars; `.env*` gitignored |
-| Build config | **Hardened** | `ignoreBuildErrors` is **false** - type errors fail CI/build |
+| Build config | **Hardened** | `ignoreBuildErrors` is **false**, `strict: true`, `reactStrictMode: true` - type errors fail CI/build |
 
 **Overall (public Vercel demo):** Low residual risk - browser-only snapshot, no backend secrets, no auth boundary to break.
 
@@ -89,12 +91,18 @@ Runtime:
 
 No NextAuth, Prisma, Supabase client, Markdown, or unused Radix/shadcn widgets. Nothing to drop in this pass.
 
-`bun audit` (2026-08-21) reports residual advisories in **Next 15.5.19** (SSRF / DoS / cache-confusion on Server Actions, Image Optimization, rewrites - this app has **no Server Actions, no rewrites, no image optimizer usage**) and transitive **sharp** / **postcss**. Dev-only: eslint → brace-expansion / js-yaml. Majors are ignored by Dependabot; patch/minor upgrades (e.g. Next 15.5.21) will arrive as grouped PRs.
+**2026-12-30 audit and lockfile cleanup:**
+- Removed `package-lock.json` and added it to `.gitignore`. CI (`bun install --frozen-lockfile`) and `test` (`bun test`) already used Bun; `vercel.json` now pins `"framework": "nextjs"` and `"bunVersion": "1.x"`. Having two diverging locks previously left Dependabot filing PRs against old `next 15.5.x` entries in `package-lock.json` while production built `16.5.3` from `bun.lock`.
+- Removed `eslint` and `eslint-config-next` devDependencies. They were unused: there is no eslint config file in the repo and `lint` runs `tsc --noEmit`. Removing them also dropped the transitive eslint/minimatch/js-yaml advisory chain and resolved `eslint-config-next@15.5.25` mismatched with Next 16.
+- Added patch-safe `overrides` for `postcss ^8.5.35`, `nanoid ^3.3.20`, `source-map-js ^1.2.2`, and `semver ^7.8.6` to clear transitive PostCSS path-traversal / source-map, nanoid loop, and semver ReDoS advisories.
+- Result: `bun audit` reports **0 vulnerabilities** (checked 161 packages, full tree) and `bun audit --production` reports **0 vulnerabilities** (checked 109 packages).
+- Dependabot `dependabot.yml` uses `package-ecosystem: "bun"` (text `bun.lock`, supported for version and security updates), not `npm` (which errors with `cannot update bun.lock` on Bun-only repos).
 
 ### How to re-audit
 
 ```bash
-bun install
+bun install --frozen-lockfile
+bun audit --production
 bun audit
 ```
 
@@ -113,10 +121,22 @@ bun audit
 
 | Endpoint | Auth | Notes |
 |----------|------|--------|
-| Dashboard `/` | None | Client-side snapshot + 17 panels |
+| Dashboard `/` | None | Client-side snapshot + 19 panels |
 | API routes | **None** | No `src/app/api` |
 
-`next.config.ts`: `typescript.ignoreBuildErrors` is **false**. `reactStrictMode` is off (intentional - snapshot is built once at module load).
+`next.config.ts`: `typescript.ignoreBuildErrors` is **false**, `tsconfig.json` `strict` is **true**, `reactStrictMode` is **true**, and `poweredByHeader` is **false**.
+
+Both `next.config.ts` and `vercel.json` emit `Content-Security-Policy` built from `src/lib/csp.ts`:
+
+- Production policy: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
+- `'unsafe-eval'` is added only when `NODE_ENV !== 'production'` (React dev runtime). `script-src` keeps `'unsafe-inline'` for Next's inline RSC payloads and the first-party inline theme bootstrap script.
+- `connect-src 'self'` blocks outbound XHR/WebSocket calls from the page (dashboard makes none).
+- `Cache-Control: public, max-age=31536000, immutable` applies to `/_next/static/*` in production only.
+- Unit tests (`src/lib/csp.test.ts`) assert the exact directives and verify `vercel.json` CSP equals `buildContentSecurityPolicy(false)`.
+
+**Deterministic snapshot & theme sync:**
+- Snapshot dates, launch countdowns, `daysToLaunch`, and hype decay all derive from `SNAPSHOT_REFERENCE_UTC` (a fixed UTC timestamp) plus the mulberry32 seeded PRNG, never `Date.now()` or local-time `getDate()`/`getDay()`. UTC getters and `timeZone: 'UTC'` are used in date formatting so SSR and browser hydration match in every timezone.
+- `useTheme()` uses `useSyncExternalStore` subscribed to `<html data-theme>` (written before paint by the inline bootstrap script) and `toggle()` reads the live DOM attribute, so clicking the toggle never flips a stale React state value.
 
 ---
 
@@ -141,14 +161,15 @@ bun audit
 3. **Done:** Unit tests (`bun test`).  
 4. **Done:** `ignoreBuildErrors: false` (already set). Lean deps (already set).  
 5. **Done:** GitHub Dependabot (majors ignored) + Playwright e2e on CI.
+6. **Done (2026-12-30):** CSP + immutable static caching, Bun-only lockfile (`package-lock.json` removed and ignored), `package-ecosystem: "bun"` Dependabot, unused eslint stack removed, 0 `bun audit` advisories, `strict: true`, fixed UTC reference snapshot, per-region price-history deltas, correct UTC calendar day grid, and `useSyncExternalStore` theme store.
 
 ---
 
 ## 10. How to re-test
 
 ```bash
-bun install
-bun test
+bun install --frozen-lockfile
+bun run test
 bun run typecheck
 bun run test:e2e
 bun run audit
@@ -158,8 +179,6 @@ To report a vulnerability, open a [GitHub security advisory](https://github.com/
 
 ## Repository visibility
 
-This repository is currently **public** for portfolio review. When the open-source
-build story is no longer needed, **the GitHub repo will go private**. Making the
-repo private reduces source disclosure; it does **not** replace strong production
-secrets, auth allow-lists, webhook signatures, or Vercel/Actions environment
-hygiene. Rotate any credential that was pasted into chat, tickets, or screenshots.
+This repository is **public** under the MIT license. Source disclosure is intentional and does
+not expose any secrets or infrastructure: the deployment serves static client-side assets with
+zero backend routes, database connections, or environment secrets.
